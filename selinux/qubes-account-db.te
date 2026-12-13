@@ -1,0 +1,24 @@
+policy_module(qubes-account-db, 1.0.0)
+
+require {
+	attribute nsswitch_domain;
+	type init_t;
+}
+
+type qubes_account_db_agent_t;
+type qubes_account_db_agent_exec_t;
+init_daemon_domain(qubes_account_db_agent_t, qubes_account_db_agent_exec_t)
+
+optional_policy(`
+	unconfined_domain(qubes_account_db_agent_t)
+')
+
+type qubes_account_db_var_run_t;
+files_pid_file(qubes_account_db_var_run_t)
+
+# systemd listens on the socket of the agent
+allow init_t qubes_account_db_var_run_t:sock_file manage_sock_file_perms;
+
+# Logins reach the agent as they reach systemd-userdbd
+allow nsswitch_domain qubes_account_db_var_run_t:sock_file write;
+allow nsswitch_domain qubes_account_db_agent_t:unix_stream_socket connectto;

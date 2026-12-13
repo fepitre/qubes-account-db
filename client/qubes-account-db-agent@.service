@@ -1,0 +1,11 @@
+[Unit]
+Description=Account server agent of pam_qubes_account_db
+After=qubes-db.service
+
+[Service]
+ExecStart=/usr/lib/qubes/qubes-account-db-agent
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+RuntimeMaxSec=90
+PrivateTmp=yes

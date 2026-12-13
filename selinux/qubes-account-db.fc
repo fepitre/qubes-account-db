@@ -1,0 +1,2 @@
+/usr/lib/qubes/qubes-account-db-agent	--	gen_context(system_u:object_r:qubes_account_db_agent_exec_t,s0)
+/run/qubes-account-db\.sock	-s	gen_context(system_u:object_r:qubes_account_db_var_run_t,s0)

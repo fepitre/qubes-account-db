@@ -1,0 +1,174 @@
+#
+# This is the SPEC file for creating binary and source RPMs for dom0 and the VMs.
+#
+#
+# The Qubes OS Project, http://www.qubes-os.org
+#
+# Copyright (C) 2026  Frédéric Pierret <frederic@invisiblethingslab.com>
+#
+# This program is free software; you can redistribute it and/or
+# modify it under the terms of the GNU General Public License
+# as published by the Free Software Foundation; either version 2
+# of the License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program; if not, write to the Free Software
+# Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+#
+
+
+Name:		qubes-account-db
+Version:	@VERSION@
+Release:	1%{dist}
+Summary:	Qubes account server
+
+Group:		Qubes
+License:	GPL-2.0-or-later
+URL:		https://github.com/QubesOS/qubes-account-db
+
+BuildRequires:	gcc
+BuildRequires:	make
+BuildRequires:	pam-devel
+BuildRequires:	python3
+BuildRequires:	systemd-rpm-macros
+BuildRequires:	authselect-libs
+BuildRequires:	selinux-policy-devel
+
+Requires:	python3
+Requires:	pam
+Requires:	qubes-core-qrexec
+%{?systemd_requires}
+
+Source0: %{name}-%{version}.tar.gz
+
+%description
+Checks and changes the password of an account for other qubes, with a
+PAM service and a failure count of its own. It runs in dom0, or in a qube
+with the 'account-server' service.
+
+%package client
+Summary:	Qubes account server client
+
+Requires:	python3
+Requires:	pam
+Requires:	qubes-core-qrexec-vm
+Requires:	qubes-db-vm
+Requires:	authselect
+Requires:	(%{name}-client-selinux if selinux-policy)
+%{?systemd_requires}
+
+%description client
+PAM module checking and changing the passwords of the accounts of the
+qube at an account server. It does nothing until dom0 binds the qube
+to an account.
+
+%package client-selinux
+Summary:	SELinux policy of the Qubes account server client
+BuildArch:	noarch
+
+Requires:	selinux-policy
+Requires(post):	selinux-policy-base
+Requires(post):	libselinux-utils
+Requires(post):	policycoreutils
+
+%description client-selinux
+Lets the logins of the system, such as passwd, login and lightdm, reach
+the agent of the client, which runs in a domain of its own.
+
+%package dom0
+Summary:	Qubes account server in dom0
+BuildArch:	noarch
+
+Requires:	%{name} = %{version}-%{release}
+Requires:	qubes-core-qrexec-dom0
+
+%description dom0
+Makes dom0 an account server, with a default policy refusing what no
+other policy allows.
+
+%prep
+%setup -q
+
+%build
+make build CFLAGS="%{optflags}" LDFLAGS="%{build_ldflags}"
+make build-selinux
+
+%install
+rm -rf $RPM_BUILD_ROOT
+make install-vm install-client-authselect install-selinux install-dom0 DESTDIR=$RPM_BUILD_ROOT \
+	UNITDIR=%{_unitdir} PRESETDIR=%{_presetdir} PAMMODDIR=%{_libdir}/security
+
+%post
+%systemd_post qubes-check-password.socket
+
+%preun
+%systemd_preun qubes-check-password.socket
+
+%post client
+%systemd_post qubes-account-db-agent.socket
+if ! authselect apply-changes >/dev/null 2>&1; then
+    echo "Warning: cannot apply the authselect profile, logins keep the system stack" >&2
+fi
+
+%preun client
+%systemd_preun qubes-account-db-agent.socket
+
+%postun client
+authselect apply-changes >/dev/null 2>&1 || :
+
+%pre client-selinux
+%selinux_relabel_pre
+
+%post client-selinux
+%selinux_modules_install %{_datadir}/selinux/packages/qubes-account-db.pp
+
+%postun client-selinux
+if [ "$1" -eq 0 ]; then
+    %selinux_modules_uninstall qubes-account-db
+fi
+
+%posttrans client-selinux
+%selinux_relabel_post
+
+%post dom0
+if [ -d /run/systemd/system ]; then
+    systemctl start qubes-check-password.socket || :
+fi
+
+%files
+%license LICENSE
+%doc README.md
+/usr/lib/qubes/qubes-check-password
+%config(noreplace) /etc/pam.d/qubes-check-password
+%config(noreplace) /etc/security/qubes-check-password.conf
+/etc/qubes-rpc/qubes.CheckPassword
+/etc/qubes-rpc/qubes.ChangePassword
+%{_unitdir}/qubes-check-password.socket
+%{_unitdir}/qubes-check-password@.service
+%{_presetdir}/75-qubes-account-db.preset
+
+%files client
+%license LICENSE
+%doc README.md
+%{_libdir}/security/pam_qubes_account_db.so
+/usr/lib/qubes/qubes-account-db-agent
+%{_unitdir}/qubes-account-db-agent.socket
+%{_unitdir}/qubes-account-db-agent@.service
+%{_presetdir}/75-qubes-account-db-client.preset
+/usr/share/authselect/vendor/*
+%config(noreplace) /etc/pam.d/qubes-account-db
+
+%files client-selinux
+%{_datadir}/selinux/packages/qubes-account-db.pp
+
+%files dom0
+%license LICENSE
+%attr(0664,root,qubes) %config(noreplace) /etc/qubes/policy.d/90-default-check-password.policy
+
+%changelog
+@CHANGELOG@

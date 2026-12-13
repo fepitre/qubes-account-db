@@ -1,0 +1,9 @@
+include:
+  - project: 'QubesOS/qubes-continuous-integration'
+    file: '/common.yml'
+  - project: 'QubesOS/qubes-continuous-integration'
+    file: '/devel/gitlab-base.yml'
+  - project: 'QubesOS/qubes-continuous-integration'
+    file: '/devel/gitlab-host.yml'
+  - project: 'QubesOS/qubes-continuous-integration'
+    file: '/devel/gitlab-vm-fedora.yml'

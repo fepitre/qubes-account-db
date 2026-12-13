@@ -1,0 +1,39 @@
+#!/bin/sh
+# Copy each authselect profile with the checks of the account server
+# Usage: authselect-vendor DEFAULT_DIR VENDOR_DIR
+set -eu
+default=$1
+vendor=$2
+auth='auth        include                                      qubes-account-db'
+password='password    include                                      qubes-account-db'
+found=0
+for dir in "$default"/*/; do
+    [ -d "$dir" ] || continue
+    profile=$(basename "$dir")
+    mkdir -p "$vendor/$profile"
+    for path in "$dir"*; do
+        name=$(basename "$path")
+        case $name in
+        system-auth|password-auth)
+            if [ "$(grep -c 'pam_faildelay\.so' "$path")" != 1 ] ||
+                ! grep -q '^password' "$path"; then
+                echo "Error: cannot place the checks in '$path'" >&2
+                exit 1
+            fi
+            awk -v auth="$auth" -v password="$password" '
+                /^password/ && !done { print password; done = 1 }
+                { print }
+                /pam_faildelay\.so/ { print auth }
+            ' "$path" > "$vendor/$profile/$name"
+            ;;
+        *)
+            ln -sfn "../../default/$profile/$name" "$vendor/$profile/$name"
+            ;;
+        esac
+    done
+    found=1
+done
+if [ "$found" = 0 ]; then
+    echo "Error: no authselect profile in '$default'" >&2
+    exit 1
+fi

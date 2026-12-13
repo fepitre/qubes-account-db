@@ -1,0 +1,8 @@
+host:
+  rpm:
+    build:
+    - rpm_spec/qubes-account-db.spec
+vm:
+  rpm:
+    build:
+    - rpm_spec/qubes-account-db.spec

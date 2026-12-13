@@ -1,0 +1,14 @@
+[Unit]
+Description=Account server agent of pam_qubes_account_db
+
+[Socket]
+ListenStream=/run/qubes-account-db.sock
+SocketUser=root
+SocketGroup=root
+# Every account may ask, the agent checks the caller
+SocketMode=0666
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target

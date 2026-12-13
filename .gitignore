@@ -1,0 +1,8 @@
+/rpm/
+/pkgs/
+*.gz
+__pycache__/
+.pytest_cache/
+client/pam_qubes_account_db.so
+/selinux/tmp/
+/selinux/*.pp

@@ -1,0 +1,8 @@
+#%PAM-1.0
+# Inert unless dom0 binds the qube to an account server
+auth      [success=ok ignore=2 default=die]  pam_qubes_account_db.so
+-auth     optional                           pam_gnome_keyring.so
+auth      [success=done default=die]         pam_permit.so
+password  [success=ok ignore=2 default=die]  pam_qubes_account_db.so
+-password optional                           pam_gnome_keyring.so use_authtok
+password  [success=done default=die]         pam_permit.so

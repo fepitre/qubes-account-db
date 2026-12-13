@@ -1,0 +1,164 @@
+#!/usr/bin/python3 -I
+"""
+Ask the account server for pam_qubes_account_db, one request per connection
+"""
+
+import grp
+import os
+import pwd
+import re
+import socket
+import struct
+import subprocess
+import sys
+
+BINDING = "/vm-config/account-db-user"
+CHECK = "qubes.CheckPassword"
+CHANGE = "qubes.ChangePassword"
+ACCOUNT_NAME = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}"
+UID_MIN = 1000
+UID_NOBODY = 65534
+MAX_REQUEST = 3 * 4096 + 64
+QREXEC_REFUSED = 126
+
+
+def qubesdb_read(key):
+    try:
+        return subprocess.run(
+            ["/usr/bin/qubesdb-read", key],
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=10,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def uid_of(user):
+    try:
+        return pwd.getpwnam(user).pw_uid
+    except KeyError:
+        return None
+
+
+def login_uid():
+    """
+    Uid of the only member of group 'qubes', else of /default-user
+    """
+    try:
+        members = grp.getgrnam("qubes").gr_mem
+    except KeyError:
+        members = []
+    name = members[0] if len(members) == 1 else qubesdb_read("/default-user")
+    return uid_of(name)
+
+
+def is_login_account(user):
+    uid = uid_of(user)
+    return uid is not None and uid == login_uid()
+
+
+def is_regular_account(user):
+    uid = uid_of(user)
+    return uid is not None and UID_MIN <= uid < UID_NOBODY
+
+
+def bound_account():
+    account = qubesdb_read(BINDING)
+    return account if re.fullmatch(ACCOUNT_NAME, account) else ""
+
+
+def account_at_server(user):
+    """
+    Account checked for 'user', none when the stock stack decides
+    """
+    account = bound_account()
+    if not account or not is_regular_account(user):
+        return ""
+    if is_login_account(user):
+        return account
+    # dom0 policy decides which other accounts the qube may check
+    return user
+
+
+def ask_server(service, account, data):
+    """
+    Call the server, its one byte answer, or None when refused
+    """
+    if not re.fullmatch(ACCOUNT_NAME, account):
+        return None
+    try:
+        result = subprocess.run(
+            ["/usr/bin/qrexec-client-vm", "@default", f"{service}+{account}"],
+            input=data,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0 or len(result.stdout) != 1:
+        return "denied" if result.returncode == QREXEC_REFUSED else None
+    return result.stdout.decode("ascii", "replace")
+
+
+def peer_uid(conn):
+    creds = conn.getsockopt(
+        socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+    )
+    return struct.unpack("3i", creds)[1]
+
+
+def read_request(conn):
+    data = b""
+    while len(data) <= MAX_REQUEST:
+        chunk = conn.recv(4096)
+        if not chunk:
+            break
+        data += chunk
+    fields = data.split(b"\0")
+    if len(data) > MAX_REQUEST or fields[-1] != b"":
+        return []
+    return fields[:-1]
+
+
+def answer(caller, fields):
+    if len(fields) < 2:
+        return "invalid"
+    command = fields[0].decode("ascii", "replace")
+    user = fields[1].decode("utf-8", "replace")
+    # Root asks for any account, another caller for its own only
+    if caller != 0 and uid_of(user) != caller:
+        return "no" if command == "has" else "refused"
+    account = account_at_server(user)
+    if command == "has" and len(fields) == 2:
+        return "yes" if account else "no"
+    if not account:
+        return "refused"
+    if command == "check" and len(fields) == 3:
+        reply = ask_server(CHECK, account, fields[2])
+        return "ok" if reply == "1" else "refused"
+    if command == "change" and len(fields) == 4:
+        reply = ask_server(CHANGE, account, fields[2] + b"\0" + fields[3])
+        return {"1": "changed", "2": "weak", "denied": "denied"}.get(
+            reply, "refused"
+        )
+    return "invalid"
+
+
+def main():
+    if len(sys.argv) != 1:
+        print("Usage: qubes-account-db-agent, started by its socket")
+        return 2
+    with socket.socket(fileno=os.dup(0)) as conn:
+        reply = answer(peer_uid(conn), read_request(conn))
+        try:
+            conn.sendall(reply.encode() + b"\n")
+        except OSError:
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
